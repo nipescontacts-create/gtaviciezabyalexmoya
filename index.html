@@ -138,7 +138,7 @@ async function loadData() {
 
 
 // ---------- calidad gráfica (se guarda y recarga) ----------
-const QS = { low: { n: 'Floja', pr: .75, shm: 0, fog: 1800, np: 36, nc: 20, aa: false, rad: 1, pk: 300, tt: 0, tp: 0 }, hd: { n: 'HD', pr: 1.25, shm: 1024, fog: 3200, np: 80, nc: 40, aa: true, rad: 1, pk: 1200, tt: 450, tp: 5000 }, uhd: { n: 'UHD', pr: 2, shm: 4096, fog: 4800, np: 120, nc: 54, aa: true, rad: 2, pk: 2400, tt: 1100, tp: 12000 } };
+const QS = { low: { n: 'Floja', pr: .75, shm: 0, fog: 1800, np: 22, nc: 12, aa: false, rad: 1, pk: 300, tt: 0, tp: 0 }, hd: { n: 'HD', pr: 1.25, shm: 1024, fog: 3200, np: 46, nc: 22, aa: true, rad: 1, pk: 1200, tt: 450, tp: 5000 }, uhd: { n: 'UHD', pr: 2, shm: 4096, fog: 4800, np: 70, nc: 32, aa: true, rad: 2, pk: 2400, tt: 1100, tp: 12000 } };
 let QK = 'hd'; try { QK = localStorage.getItem('cq') || 'hd'; } catch (e) {} if (!QS[QK]) QK = 'hd'; const QL = QS[QK];
 (function () { const q = document.createElement('div'); q.style.cssText = 'position:fixed;right:16px;top:14px;z-index:10;display:flex;gap:6px;align-items:center;font:600 13px system-ui;color:#fff;text-shadow:0 1px 3px #000';
   q.innerHTML = 'Calidad ' + Object.keys(QS).map(k => `<button data-q="${k}" style="padding:6px 10px;border:0;border-radius:4px;cursor:pointer;font:inherit;color:#fff;background:${k === QK ? '#2a6f4f' : '#1d3550'}">${QS[k].n}</button>`).join('');
@@ -274,15 +274,22 @@ loadData().then(D => { try { prepStadium(D); } catch (e) { console.warn(e); } pr
   { const m = wb.mesh(flat); m.userData.noRelief = true; scene.add(m); } scene.add(wr.mesh(flat));
 
   // ---- carreteras ----
+  const roundIsland = (p, w) => { let cx = 0, cz = 0; p.forEach(q => { cx += q[0]; cz += q[1]; }); cx /= p.length; cz /= p.length; let rr = 0; p.forEach(q => rr += Math.hypot(q[0] - cx, q[1] - cz)); rr /= p.length; const ri = rr - w / 2 - .4; if (ri < 2.5 || p.length < 6) return;
+    const g1 = new THREE.Color(0x6aa84f), g2 = new THREE.Color(0x8cbf6e), cb = new THREE.Color(0xcfcabd);
+    for (let k = 0; k < 20; k++) { const a = k / 20 * 6.2832, b = (k + 1) / 20 * 6.2832, c1 = Math.cos(a), s1 = Math.sin(a), c2 = Math.cos(b), s2 = Math.sin(b);
+      sw.tri([cx, .15, cz], [cx + ri * c1, .15, cz + ri * s1], [cx + ri * c2, .15, cz + ri * s2], g1); sw.tri([cx, .17, cz], [cx + ri * .55 * c1, .17, cz + ri * .55 * s1], [cx + ri * .55 * c2, .17, cz + ri * .55 * s2], g2);
+      sw.quad([cx + (ri + .35) * c1, .16, cz + (ri + .35) * s1], [cx + (ri + .35) * c2, .16, cz + (ri + .35) * s2], [cx + ri * c2, .16, cz + ri * s2], [cx + ri * c1, .16, cz + ri * s1], cb); } };
   const sw = new Buf(), mk2 = new Buf(), rb = new Buf(), cols = { path: 0xcdbf9a, footway: 0xcdbf9a, track: 0xb59c6a, motorway: 0x3a3a41, trunk: 0x404047 };
   D.roads.filter(r => !r.tunnel).sort((a, b) => (ROAD[a.t] || 0) - (ROAD[b.t] || 0)).forEach(r => {
     const w = ROAD[r.t]; if (!w) return;
-    const y = 0.2 + w * 0.005 + (r.bridge ? 0.01 : 0);
+    const y = 0.2 + w * 0.005 + (r.bridge ? 0.35 : 0);
     if (['primary', 'secondary', 'tertiary'].includes(r.t)) ribbon(sw, r.p, w + 9, 0.1, new THREE.Color(0x86b85c));
     if (URBAN_ROADS.has(r.t)) ribbon(sw, r.p, w + 3.5, 0.12, new THREE.Color(0xa7a29a));
     ribbon(rb, r.p, w, y, new THREE.Color(cols[r.t] || 0x4a4a50));
+    if (URBAN_ROADS.has(r.t) && w >= 5) { const cc = new THREE.Color(0xd8d4ca); edge(mk2, r.p, w / 2 + .12, y, cc); edge(mk2, r.p, -(w / 2 + .12), y, cc); }
+    if (r.round) roundIsland(r.p, w);
     if (['trunk', 'primary', 'secondary', 'tertiary'].includes(r.t) && !r.oneway) ribbon(mk2, r.p, 0.15, y, new THREE.Color(0xe8e8e0));
-    if (['motorway', 'trunk', 'primary', 'motorway_link', 'trunk_link'].includes(r.t)) { const wc2 = new THREE.Color(0xe8e8e0); edge(mk2, r.p, w / 2 - 0.5, y, wc2); edge(mk2, r.p, -(w / 2 - 0.5), y, wc2); }
+    if (['motorway', 'trunk', 'primary', 'secondary', 'motorway_link', 'trunk_link'].includes(r.t)) { const wc2 = new THREE.Color(0xe8e8e0); edge(mk2, r.p, w / 2 - 0.5, y, wc2); edge(mk2, r.p, -(w / 2 - 0.5), y, wc2); }
   });
   const swm = sw.mesh(flat), rbm = rb.mesh(flat); swm.receiveShadow = rbm.receiveShadow = true; scene.add(swm, rbm);
   scene.add(mk2.mesh(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })));
@@ -388,6 +395,15 @@ loadData().then(D => { try { prepStadium(D); } catch (e) { console.warn(e); } pr
     box(-hw - .5, hw + .5, 0, 2.8, g0 + hc, g0 + hc + .7, lt); S.t(X(-hw - .5, 2.8, g0 + hc + .7), X(hw + .5, 2.8, g0 + hc + .7), X(0, 2.8, g0 + hc + 2.3), lt); S.q(X(-hw - .5, 0, g0 + hc + .7), X(-hw - .5, 2.8, g0 + hc + .7), X(0, 2.8, g0 + hc + 2.3), X(0, 0, g0 + hc + 2.3), dk); S.q(X(hw + .5, 2.8, g0 + hc + .7), X(hw + .5, 0, g0 + hc + .7), X(0, 0, g0 + hc + 2.3), X(0, 2.8, g0 + hc + 2.3), dk);
     box(-hw - .8, hw + .8, 2.8, 3.6, g0, g0 + .25, lt); box(-hw - .5, hw + .5, 2.3, 3, g0 + .25, g0 + .5, lt);
   }
+  const FOTOS = [['asuncion', /asunci/i], ['san-joaquin', /joaqu/i], ['san-juan-bosco', /juan bosco/i], ['inmaculada', /inmaculada/i], ['ayuntamiento', /ayuntamiento/i], ['capitol', /capitol/i], ['museo-siyasa', /siy/i], ['museo-esparto', /esparto/i], ['auditorio', /auditorio|celaya/i], ['hospital', /hospital/i], ['santo-cristo', /cristo/i]];
+  function fotoFachada(b) { // si existe fotos/<nombre>.jpg (o .png) se pega sobre la fachada que da a la calle
+    const f = FOTOS.find(q => q[1].test(b.nm || '')); if (!f) return; const P = b.p, n = P.length; let cx = 0, cz = 0; P.forEach(q => { cx += q[0]; cz += q[1]; }); cx /= n; cz /= n; let bk = -1, bs = 1e9;
+    for (let k = 0; k < n; k++) { const p = P[k], r = P[(k + 1) % n], L = Math.hypot(r[0] - p[0], r[1] - p[1]); if (L < 7) continue; const mxp = (p[0] + r[0]) / 2, mzp = (p[1] + r[1]) / 2; let nx = (r[1] - p[1]) / L, nz = -(r[0] - p[0]) / L; if (nx * (mxp - cx) + nz * (mzp - cz) < 0) { nx = -nx; nz = -nz; } const sc2 = roadDist(mxp + nx * 4, mzp + nz * 4) - L * .25; if (sc2 < bs) { bs = sc2; bk = k; } }
+    if (bk < 0) return; const p = P[bk], r = P[(bk + 1) % n], L = Math.hypot(r[0] - p[0], r[1] - p[1]), mxp = (p[0] + r[0]) / 2, mzp = (p[1] + r[1]) / 2; let nx = (r[1] - p[1]) / L, nz = -(r[0] - p[0]) / L; if (nx * (mxp - cx) + nz * (mzp - cz) < 0) { nx = -nx; nz = -nz; }
+    const o = .1, y0 = b.g0, y1 = b.top + (b.lmk === 'church' ? 3 : 1), A = [p[0] + nx * o, p[1] + nz * o], B2 = [r[0] + nx * o, r[1] + nz * o]; const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([A[0], y0, A[1], B2[0], y0, B2[1], B2[0], y1, B2[1], A[0], y0, A[1], B2[0], y1, B2[1], A[0], y1, A[1]], 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1], 2));
+    const mat = new THREE.MeshLambertMaterial({ transparent: true, alphaTest: .05, side: THREE.DoubleSide }), mesh = new THREE.Mesh(g, mat); mesh.visible = false; mesh.userData.noRelief = true; scene.add(mesh);
+    const load = ext => { const im = new Image(); im.onload = () => { const t = new THREE.Texture(im); t.needsUpdate = true; t.anisotropy = 4; mat.map = t; mat.needsUpdate = true; mesh.visible = true; }; im.onerror = () => { if (ext === 'jpg') load('png'); }; im.src = 'fotos/' + f[0] + '.' + ext; }; load('jpg'); }
   function cross(bb, b) { const S = mkS(bb), P = b.p; let cx = 0, cz = 0; P.forEach(q => { cx += q[0]; cz += q[1]; }); cx /= P.length; cz /= P.length; if (!pip(P, cx, cz)) return; const y = b.top + .3, r = new THREE.Color(0xd62828), w = new THREE.Color(0xf4f4f0), bx = (x0, x1, z0, z1, y0, y1, c) => { S.q([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], c); [[x0, z0, x1, z0], [x1, z0, x1, z1], [x1, z1, x0, z1], [x0, z1, x0, z0]].forEach(([a, c2, d, e]) => S.q([a, y0, c2], [d, y0, e], [d, y1, e], [a, y1, c2], c)); };
     bx(cx - 2.6, cx + 2.6, cz - 2.6, cz + 2.6, b.top, y, w); bx(cx - 2.2, cx + 2.2, cz - .7, cz + .7, y, y + .12, r); bx(cx - .7, cx + .7, cz - 2.2, cz + 2.2, y, y + .12, r); }
   D.buildings.forEach((b, i) => {
@@ -400,7 +416,7 @@ loadData().then(D => { try { prepStadium(D); } catch (e) { console.warn(e); } pr
       g.rotateX(-Math.PI / 2); g.translate(0, hmin - .3, 0);
       const pos = g.attributes.position.array, nor = g.attributes.normal.array, uv = g.attributes.uv.array, col = bcol(b, i), roof = broof(b);
       for (let k = 0, u = 0; k < pos.length; k += 3, u += 2) { bb.p.push(pos[k], pos[k + 1], pos[k + 2]); const top = nor[k + 1] > 0.5, c = top ? roof : col; bb.c.push(c.r, c.g, c.b); bb.u.push(top || b.lmk ? 0.16 : uv[u], top || b.lmk ? 0.16 : uv[u + 1]); }
-      b.g0 = hmin - .3;
+      b.g0 = hmin - .3; if (b.lmk && b.lmk !== 'ring') fotoFachada(b);
       if (b.lmk === 'church') church(bb, b, i, col, roof);
       else if (b.lmk === 'civic' || b.lmk === 'hospital') { if (b.lmk === 'civic') civic(bb, b); else cross(bb, b); if (b.f >= 3) topDetail(bb, b, i, col, roof); }
       else if (b.u === 0 && b.f <= 2 && b.p.length >= 4 && b.p.length <= 12) gable(bb, b, roof, col, i);
@@ -697,7 +713,7 @@ function startGame(D) {
       let tv = c.vmax; if (c.len - c.s < 8) tv = Math.min(tv, 4);
       if (c.ghost > 0) c.ghost -= dt; else {
         let f0 = 1e9; const chk = (ox, oz) => { const rx = ox - c.x, rz = oz - c.z, f = rx * c.dx + rz * c.dz; if (f > 0 && f < 12 && Math.abs(-rx * c.dz + rz * c.dx) < 1.5) f0 = Math.min(f0, f); };
-        chk(e[0], e[1]); cars.forEach(o => { if (o !== c) chk(o.x, o.z); }); parked.forEach(o => chk(o.x, o.z));
+        chk(e[0], e[1]); cars.forEach(o => { if (o !== c && o.dx * c.dx + o.dz * c.dz > .35) chk(o.x, o.z); }); parked.forEach(o => chk(o.x, o.z));
         if (f0 < 7) tv = 0; else if (f0 < 12) tv *= 0.4;
       }
       c.v += clamp(tv - c.v, -14 * dt, 5 * dt); c.s += c.v * dt;
@@ -950,13 +966,15 @@ function startGame(D) {
     PALL.forEach(m => { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }); }
   // vallas de la autovía
   function addFences() { const oth = new Set(), key = (x, z) => Math.floor(x / 50) + ',' + Math.floor(z / 50);
+    const jc = new Map(); D.roads.forEach(r => r.p.forEach(q => { const k = Math.round(q[0]) + ',' + Math.round(q[1]); jc.set(k, (jc.get(k) || 0) + 1); })); const jset = new Set(); jc.forEach((v, k) => { if (v >= 2) { const [x, z] = k.split(',').map(Number); jset.add(Math.floor(x / 40) + ',' + Math.floor(z / 40)); } });
+    const nearJ = (x, z) => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (jset.has((Math.floor(x / 40) + i) + ',' + (Math.floor(z / 40) + j))) return true; return false; };
     const FEN = ['motorway', 'trunk', 'primary', 'secondary'], bset = new Set(); D.buildings.forEach(b => bset.add(key(b.p[0][0], b.p[0][1]))); const urbF = (x, z) => { for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) if (bset.has(key(x + i * 50, z + j * 50))) return true; return false; };
     D.roads.forEach(r => { if (FEN.includes(r.t) || r.tunnel || ['footway', 'path', 'cycleway'].includes(r.t)) return; r.p.forEach(q => oth.add(key(q[0], q[1]))); });
     const near = (x, z) => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (oth.has(key(x + i * 50, z + j * 50))) return true; return false; };
     const F = new Buf(), col = new THREE.Color(0xb9bec4);
     D.roads.forEach(r => { if (!FEN.includes(r.t) || r.tunnel) return; const hw = ROAD[r.t] / 2 + 1.2, mot = r.t === 'motorway';
       for (let sg = -1; sg <= 1; sg += 2) for (let i = 0; i < r.p.length - 1; i++) { const [x1, z1] = r.p[i], [x2, z2] = r.p[i + 1], L = Math.hypot(x2 - x1, z2 - z1); if (L < .5) continue;
-        const nx = -(z2 - z1) / L * hw * sg, nz = (x2 - x1) / L * hw * sg, a = [x1 + nx, z1 + nz], b = [x2 + nx, z2 + nz]; if (near((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) || (!mot && urbF((a[0] + b[0]) / 2, (a[1] + b[1]) / 2))) continue;
+        const nx = -(z2 - z1) / L * hw * sg, nz = (x2 - x1) / L * hw * sg, a = [x1 + nx, z1 + nz], b = [x2 + nx, z2 + nz]; if (near((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) || (!mot && urbF((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)) || nearJ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) || r.bridge || r.round) continue;
         addSeg(a, b); F.quad([a[0], 0, a[1]], [b[0], 0, b[1]], [b[0], 1, b[1]], [a[0], 1, a[1]], col); } });
     const m = F.mesh(flat); m.castShadow = true; scene.add(m); }
   // estadio La Arboleja (se puede entrar por las puertas de los fondos)
@@ -969,11 +987,25 @@ function startGame(D) {
     ln(-L / 2, L / 2, -W / 2, -W / 2 + t * 2); ln(-L / 2, L / 2, W / 2 - t * 2, W / 2); ln(-L / 2, -L / 2 + t * 2, -W / 2, W / 2); ln(L / 2 - t * 2, L / 2, -W / 2, W / 2); ln(-t, t, -W / 2, W / 2);
     for (const sg of [-1, 1]) { ln(sg * L / 2, sg * (L / 2 - 16.5), -20.2, -20.2 + t * 2); ln(sg * L / 2, sg * (L / 2 - 16.5), 20.2 - t * 2, 20.2); ln(sg * (L / 2 - 16.5), sg * (L / 2 - 16.5) + t * 2, -20.2, 20.2); ob(sg * L / 2, -3.66, .15, .15, 2.44, 0, wl); ob(sg * L / 2, 3.66, .15, .15, 2.44, 0, wl); ob(sg * L / 2, 0, .15, 7.3, .15, 2.4, wl); }
     for (let i = 0; i < 24; i++) { const a0 = i / 24 * 6.2832, a1 = (i + 1) / 24 * 6.2832; B.quad(T(9.15 * Math.cos(a0), 9.15 * Math.sin(a0), .4), T(9.15 * Math.cos(a1), 9.15 * Math.sin(a1), .4), T(9 * Math.cos(a1), 9 * Math.sin(a1), .4), T(9 * Math.cos(a0), 9 * Math.sin(a0), .4), wl); }
-    for (const sd of (S.one ? [S.side] : [-1, 1])) { for (let k = 0; k < 7; k++) ob(0, sd * (W / 2 + 8 + k * 2.4 + 1.2), L + 10, 2.4, 1.1 * (k + 1), 0, C(k % 2 ? 0x2f64b0 : 0xeeeeee));
-      ob(0, sd * (W / 2 + 8 + 7 * 2.4 + .4), L + 12, .8, 11, 0, C(0xcfc8b8)); ob(0, sd * (W / 2 + 8 + 9), L + 12, 19, .6, 11, C(0xcfd3d6));
+    for (const sd of (S.one ? [S.side] : [-1, 1])) { for (let k = 0; k < 7; k++) for (let sc = 0; sc < 6; sc++) ob(-(L + 10) / 2 + (sc + .5) * (L + 10) / 6, sd * (W / 2 + 8 + k * 2.4 + 1.2), (L + 10) / 6, 2.4, 1.1 * (k + 1), 0, C((sc + k) % 2 ? 0xc4161c : 0x17171a));
+      ob(0, sd * (W / 2 + 8 + 7 * 2.4 + .4), L + 12, .8, 11, 0, C(0x7d1216)); ob(0, sd * (W / 2 + 8 + 9), L + 12, 19, .6, 11, C(0x25252a));
       const w0 = sd * (W / 2 + 8), w1 = sd * (W / 2 + 8 + 7 * 2.4 + .8), l = (L + 12) / 2; seg(-l, w0, l, w0); seg(-l, w1, l, w1); seg(-l, w0, -l, w1); seg(l, w0, l, w1); }
+    for (const sl of [-1, 1]) { const WW = W + 10; for (let k = 0; k < 5; k++) for (let sc = 0; sc < 5; sc++) ob(sl * (L / 2 + 9 + k * 2.2 + 1.1), -WW / 2 + (sc + .5) * WW / 5, 2.2, WW / 5, k + 1, 0, C((sc + k) % 2 ? 0xc4161c : 0x17171a));
+      ob(sl * (L / 2 + 9 + 5 * 2.2 + .4), 0, .8, WW, 6.5, 0, C(0x7d1216)); ob(sl * (L / 2 + 9 + 5 * 2.2 + 3), 0, 7.5, WW + 1, .5, 6.5, C(0x25252a));
+      const e0 = sl * (L / 2 + 9), e1 = sl * (L / 2 + 9 + 5 * 2.2 + .8); seg(e0, -WW / 2, e1, -WW / 2); seg(e0, WW / 2, e1, WW / 2); seg(e0, -WW / 2, e0, WW / 2); seg(e1, -WW / 2, e1, WW / 2); }
+    for (const sd2 of [-1, 1]) for (let i = 0; i < 10; i++) ob(-L / 2 + (i + .5) * L / 10, sd2 * (W / 2 + 2), L / 10 - .3, .25, 1, 0, C(i % 2 ? 0xc4161c : 0x17171a));
     const A = L / 2 + 28, Bw = W / 2 + 28, wc = C(0xd9d2c0), wall = (l0, w0, l1, w1) => { B.quad(T(l0, w0, 0), T(l1, w1, 0), T(l1, w1, 2.6), T(l0, w0, 2.6), wc); seg(l0, w0, l1, w1); };
-    wall(-A, -Bw, A, -Bw); wall(-A, Bw, A, Bw); for (const sg of [-1, 1]) { wall(sg * A, -Bw, sg * A, -6); wall(sg * A, 6, sg * A, Bw); }
+    const gate = [-1, 1].map(sg => { const g = T(sg * A, 0, 0), q = nearRoad(g[0], g[2]); return { sg, d: q ? Math.hypot(q.x - g[0], q.z - g[2]) : 1e9 }; }).sort((a, b2) => a.d - b2.d), ms = gate[0].sg;
+    wall(-A, -Bw, A, -Bw); wall(-A, Bw, A, Bw); for (const sg of [-1, 1]) { const gp = sg === ms ? 8 : 2.5; wall(sg * A, -Bw, sg * A, -gp); wall(sg * A, gp, sg * A, Bw); }
+    { const RD = C(0xc4161c), BK = C(0x17171a), WH = C(0xf0efe8); // entrada principal con pilares, rótulo, taquillas, tornos y explanada
+      ob(ms * A, -9, 1.6, 1.6, 7, 0, RD); ob(ms * A, 9, 1.6, 1.6, 7, 0, RD); ob(ms * A, -9, 1.8, 1.8, 1, 0, BK); ob(ms * A, 9, 1.8, 1.8, 1, 0, BK); ob(ms * A, 0, 1.4, 19.6, 1.4, 7, BK); ob(ms * A, 0, 1.5, 19.8, .25, 8.4, RD);
+      for (const w of [-12.5, 12.5]) { ob(ms * (A + 2.5), w, 3, 2.4, 2.6, 0, WH); ob(ms * (A + 2.5), w, 3.4, 2.8, .3, 2.6, BK); }
+      for (const w of [-5.5, -3.8, 3.8, 5.5]) ob(ms * (A - 1.2), w, .9, .9, 1.1, 0, C(0x44474d));
+      rect(ms * (A + .5), ms * (A + 26), -18, 18, .32, C(0x4b4b52)); for (let i = -6; i <= 6; i++) rect(ms * (A + 6), ms * (A + 21), i * 2.6 - .06, i * 2.6 + .06, .36, wl);
+      const sx = document.createElement('canvas'); sx.width = 512; sx.height = 96; const sc = sx.getContext('2d'); sc.fillStyle = '#17171a'; sc.fillRect(0, 0, 512, 96); sc.fillStyle = '#c4161c'; sc.fillRect(0, 0, 512, 10); sc.fillRect(0, 86, 512, 10); sc.fillStyle = '#fff'; sc.font = '700 44px Barlow,system-ui,sans-serif'; sc.textAlign = 'center'; sc.fillText('ESTADIO LA ARBOLEJA', 256, 62);
+      const sg2 = new THREE.BufferGeometry(), pa = T(ms * (A + .95), -9.6, 7.1), pb = T(ms * (A + .95), 9.6, 7.1), pc = T(ms * (A + .95), 9.6, 8.35), pd2 = T(ms * (A + .95), -9.6, 8.35);
+      sg2.setAttribute('position', new THREE.Float32BufferAttribute([...pa, ...pb, ...pc, ...pa, ...pc, ...pd2], 3)); sg2.setAttribute('uv', new THREE.Float32BufferAttribute(ms > 0 ? [1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1] : [0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1], 2));
+      scene.add(new THREE.Mesh(sg2, new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sx), side: THREE.DoubleSide }))); }
     for (const sl of [-1, 1]) for (const sw of [-1, 1]) { ob(sl * (L / 2 + 22), sw * (W / 2 + 22), 1, 1, 25, 0, C(0x777777)); ob(sl * (L / 2 + 22), sw * (W / 2 + 22), 1.2, 5, 1.4, 25, C(0xfff3c4)); }
     (D.stad || []).forEach(sp => { if (sp.k !== 'pitch' || sp.p.length < 4) return; let ax = 0, az = 0; sp.p.forEach(q => { ax += q[0]; az += q[1]; }); ax /= sp.p.length; az /= sp.p.length; if (Math.hypot(ax - cx, az - cz) < 25) return;
       let sxx = 0, szz = 0, sxz = 0; sp.p.forEach(q => { const dx = q[0] - ax, dz = q[1] - az; sxx += dx * dx; szz += dz * dz; sxz += dx * dz; }); const t2 = .5 * Math.atan2(2 * sxz, sxx - szz), c2 = Math.cos(t2), s2 = Math.sin(t2); let l0 = 1e9, l1 = -1e9, w0 = 1e9, w1 = -1e9;
@@ -981,7 +1013,7 @@ function startGame(D) {
       const T2 = (l, w, y) => [ax + l * c2 - w * s2, y, az + l * s2 + w * c2], big2 = (l1 - l0) * (w1 - w0) > 2500, ca = big2 ? 0x4aa84f : 0x4f7ea8, cb = big2 ? 0x3f9a45 : 0x45729a, ml = (l0 + l1) / 2;
       for (let i = 0; i < 8; i++) B.quad(T2(l0 + i * (l1 - l0) / 8, w0, .35), T2(l0 + (i + 1) * (l1 - l0) / 8, w0, .35), T2(l0 + (i + 1) * (l1 - l0) / 8, w1, .35), T2(l0 + i * (l1 - l0) / 8, w1, .35), C(i % 2 ? ca : cb));
       [[l0, w0, l1, w0 + .3], [l0, w1 - .3, l1, w1], [l0, w0, l0 + .3, w1], [l1 - .3, w0, l1, w1]].forEach(([a0, b0, a1, b1]) => B.quad(T2(a0, b0, .4), T2(a1, b0, .4), T2(a1, b1, .4), T2(a0, b1, .4), wl)); if (big2) B.quad(T2(ml - .15, w0, .4), T2(ml + .15, w0, .4), T2(ml + .15, w1, .4), T2(ml - .15, w1, .4), wl); });
-    for (const sg of [-1, 1]) { const g = T(sg * (L / 2 + 28), 0, 0), q = nearRoad(g[0], g[2]); if (!q) continue; const dx = q.x - g[0], dz = q.z - g[2], d = Math.hypot(dx, dz); if (d < 4 || d > 220) continue; const nx = -dz / d * 2.2, nz = dx / d * 2.2; B.quad([g[0] + nx, .3, g[2] + nz], [g[0] - nx, .3, g[2] - nz], [q.x - nx, .3, q.z - nz], [q.x + nx, .3, q.z + nz], C(0xb8b0a0)); }
+    for (const sg of [-1, 1]) { const g = T(sg * (sg === ms ? A + 26 : A), 0, 0), q = nearRoad(g[0], g[2]); if (!q) continue; const dx = q.x - g[0], dz = q.z - g[2], d = Math.hypot(dx, dz); if (d < 4 || d > 220) continue; const nx = -dz / d * 2.2, nz = dx / d * 2.2; B.quad([g[0] + nx, .3, g[2] + nz], [g[0] - nx, .3, g[2] - nz], [q.x - nx, .3, q.z - nz], [q.x + nx, .3, q.z + nz], C(0xb8b0a0)); }
     const m = B.mesh(flat); m.castShadow = m.receiveShadow = true; scene.add(m); }
   const SHOP = { ropa: [['Camiseta roja', 40, 0xd8342c], ['Camiseta azul', 40, 0x2f86c8], ['Camiseta amarilla', 40, 0xf2c525], ['Chaqueta negra', 90, 0x222222]], comida: [['Café', 3], ['Bocadillo', 8], ['Menú del día', 15]], gasolinera: [['Reparar el coche', 60, 'repair'], ['Café', 3], ['Bocadillo', 8]], armas: [] };
   let money = 250, boostT = 0, nearShop = null; const SB = {};
