@@ -114,8 +114,167 @@ for n in D['named']:  # sin cobertura catastral: se añade el volumen de OSM
     if n['n'] == 0: units.append([5 if n['a'] else 0, 2, 0, 0, [c for q in n['p'] for c in q], dict(nm=n['nm'], k=n['k'], a=n['a'], w=n['w'])])
 del D['named']
 D['b'] = units
+
+# ===== limpieza geométrica: calles vs. casas, solares vallados =====
+import numpy as np
+from PIL import Image, ImageDraw
+from scipy import ndimage
+ROADW = {'motorway': 14, 'trunk': 12, 'primary': 10, 'secondary': 9, 'tertiary': 8, 'residential': 6.5, 'unclassified': 6, 'living_street': 5}
+MINOR = ('service', 'track', 'path', 'footway', 'cycleway', 'pedestrian', 'steps')
+def parea(c):
+    a = 0; n = len(c) // 2
+    for i in range(n):
+        j = (i + 1) % n; a += c[2 * i] * c[2 * j + 1] - c[2 * j] * c[2 * i + 1]
+    return abs(a) / 2
+segs = []; sg = {}
+for r in D['roads']:
+    w = ROADW.get(r['t'])
+    if not w or r['tunnel']: continue
+    for a, b in zip(r['p'], r['p'][1:]):
+        if abs(a[0]) > 6500 or abs(a[1]) > 6500: continue
+        segs.append((a, b, w / 2 + .6)); k = len(segs) - 1
+        for gx in range(int(min(a[0], b[0]) // 40), int(max(a[0], b[0]) // 40) + 1):
+            for gz in range(int(min(a[1], b[1]) // 40), int(max(a[1], b[1]) // 40) + 1): sg.setdefault((gx, gz), []).append(k)
+def nearest(x, z):
+    best = (1e9, 0, 0, 0)
+    for gx in (int(x // 40) - 1, int(x // 40), int(x // 40) + 1):
+        for gz in (int(z // 40) - 1, int(z // 40), int(z // 40) + 1):
+            for k in sg.get((gx, gz), ()):
+                a, b, hw = segs[k]; dx, dz = b[0] - a[0], b[1] - a[1]; t = max(0, min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz or 1)))
+                qx, qz = a[0] + dx * t, a[1] + dz * t; d = math.hypot(x - qx, z - qz)
+                if d - hw < best[0] - best[3]: best = (d, qx, qz, hw)
+    return best
+pushed = removed = moved = 0; keep = []
+for u in units:
+    c = u[4]; n = len(c) // 2
+    if n < 3 or abs(c[0]) > 6500: keep.append(u); continue
+    cx = sum(c[0::2]) / n; cz = sum(c[1::2]) / n; d0, qx0, qz0, hw0 = nearest(cx, cz); ar = parea(c)
+    if d0 < hw0 * .75:   # el centro del edificio cae dentro de la calzada
+        if ar < 30 and not (len(u) > 5 and u[5].get('nm')): removed += 1; continue
+        dm = min(nearest(c[2 * i], c[2 * i + 1])[0] - nearest(c[2 * i], c[2 * i + 1])[3] for i in range(n))
+        vx, vz = (cx - qx0, cz - qz0) if d0 > 1e-3 else (1.0, 0.0); L = math.hypot(vx, vz) or 1; sh = min(8.0, max(0.0, -dm) + .2)
+        for i in range(n): c[2 * i] = round(c[2 * i] + vx / L * sh, 1); c[2 * i + 1] = round(c[2 * i + 1] + vz / L * sh, 1)
+        moved += 1
+    else:                # solo se recolocan los vértices que invaden poco la calzada
+        ch = False
+        for i in range(n):
+            x, z = c[2 * i], c[2 * i + 1]; d, qx, qz, hw = nearest(x, z)
+            if d < hw and hw - d <= 1.6:
+                vx, vz = (x - qx, z - qz) if d > 1e-3 else (cx - qx, cz - qz); L = math.hypot(vx, vz) or 1
+                c[2 * i] = round(qx + vx / L * hw, 1); c[2 * i + 1] = round(qz + vz / L * hw, 1); ch = True
+        pushed += ch
+    if parea(c) >= 5: keep.append(u)
+    else: removed += 1
+print('calles vs casas: ajustados', pushed, 'trasladados', moved, 'eliminados (casetas)', removed)
+units[:] = keep
+# calles menores (servicio, pistas, sendas) que cruzan edificios: se cortan
+bg = {}
+polys = []
+for u in units:
+    c = u[4]; P = [(c[i], c[i + 1]) for i in range(0, len(c), 2)]; polys.append(P)
+    for gx in range(int(min(p[0] for p in P) // 50), int(max(p[0] for p in P) // 50) + 1):
+        for gz in range(int(min(p[1] for p in P) // 50), int(max(p[1] for p in P) // 50) + 1): bg.setdefault((gx, gz), []).append(P)
+def inb(x, z):
+    for P in bg.get((int(x // 50), int(z // 50)), ()):
+        cc = False; j = len(P) - 1
+        for i in range(len(P)):
+            if (P[i][1] > z) != (P[j][1] > z) and x < (P[j][0] - P[i][0]) * (z - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]: cc = not cc
+            j = i
+        if cc: return True
+    return False
+newroads = []; cut = 0
+for r in D['roads']:
+    if r['t'] not in MINOR or abs(r['p'][0][0]) > 6500: newroads.append(r); continue
+    cur = [r['p'][0]]
+    for a, b in zip(r['p'], r['p'][1:]):
+        m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        if inb(m[0], m[1]) or inb(*a) and inb(*b):
+            cut += 1
+            if len(cur) > 1: newroads.append(dict(r, p=cur))
+            cur = [b]
+        else: cur.append(b)
+    if len(cur) > 1: newroads.append(dict(r, p=cur))
+D['roads'] = newroads; print('tramos menores cortados:', cut)
+# casas pequeñas que quedan bajo una calle: se eliminan; las grandes se conservan
+def pin(P, x, z):
+    cc = False; j = len(P) - 1
+    for i in range(len(P)):
+        if (P[i][1] > z) != (P[j][1] > z) and x < (P[j][0] - P[i][0]) * (z - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]: cc = not cc
+        j = i
+    return cc
+bi = {}; PP = []
+for idx, u in enumerate(units):
+    c = u[4]; P = [(c[i], c[i + 1]) for i in range(0, len(c), 2)]; PP.append(P)
+    for gx in range(int(min(p[0] for p in P) // 50), int(max(p[0] for p in P) // 50) + 1):
+        for gz in range(int(min(p[1] for p in P) // 50), int(max(p[1] for p in P) // 50) + 1): bi.setdefault((gx, gz), []).append(idx)
+kill = set()
+for r in D['roads']:
+    if r['t'] not in ROADW or r['tunnel']: continue
+    for a, b in zip(r['p'], r['p'][1:]):
+        if abs(a[0]) > 6500: continue
+        L = math.hypot(b[0] - a[0], b[1] - a[1]); k = max(2, int(L / 2))
+        for i in range(k + 1):
+            t = i / k; x = a[0] + (b[0] - a[0]) * t; z = a[1] + (b[1] - a[1]) * t
+            for idx in bi.get((int(x // 50), int(z // 50)), ()):
+                if idx in kill: continue
+                u = units[idx]
+                if parea(u[4]) < 200 and not (len(u) > 5 and u[5].get('nm')) and pin(PP[idx], x, z): kill.add(idx)
+units[:] = [u for i, u in enumerate(units) if i not in kill]
+polys = [[(u[4][i], u[4][i + 1]) for i in range(0, len(u[4]), 2)] for u in units]
+print('casas pequeñas bajo calles eliminadas:', len(kill))
+# solares y parcelas abiertas a la calle -> trazado de vallas
+R = 3800; CELL = 4.0; N = int(2 * R / CELL)
+def ij(p): return ((p[0] + R) / CELL, (p[1] + R) / CELL)
+ib = Image.new('L', (N, N), 0); db = ImageDraw.Draw(ib)
+for P in polys:
+    if abs(P[0][0]) < R and abs(P[0][1]) < R: db.polygon([ij(p) for p in P], fill=255)
+ir = Image.new('L', (N, N), 0); dr = ImageDraw.Draw(ir)
+for r in D['roads']:
+    w = ROADW.get(r['t'], 4 if r['t'] == 'service' else 0)
+    if not w or r['tunnel']: continue
+    dr.line([ij(p) for p in r['p']], fill=255, width=max(1, int(round((w + 3.5) / CELL))))
+iw = Image.new('L', (N, N), 0); dw = ImageDraw.Draw(iw)
+for p in D['water']:
+    if len(p) > 2: dw.polygon([ij(q) for q in p], fill=255)
+for r in D['rivers']: dw.line([ij(q) for q in r['p']], fill=255, width=max(1, int(r['w'] * 1.5 / CELL)))
+for l in D['landuse']:
+    if l['k'] in ('plaza', 'park', 'pitch', 'cemetery') and len(l['p']) > 2 and abs(l['p'][0][0]) < R: dw.polygon([ij(q) for q in l['p']], fill=255)   # no se vallan plazas, parques ni campos
+for r in D['roads']:
+    if r['t'] in MINOR and not r['tunnel']: dr.line([ij(p) for p in r['p']], fill=255, width=max(1, int(round(5 / CELL))))
+b = np.array(ib) > 0; rd = np.array(ir) > 0; wt = np.array(iw) > 0
+urban = ndimage.binary_dilation(b, iterations=int(60 / CELL))
+empty = urban & ~b & ~rd & ~wt
+empty = ndimage.binary_opening(empty, iterations=2)
+lab, nl = ndimage.label(empty); cnt = np.bincount(lab.ravel(), minlength=nl + 1)
+roadbuf = ndimage.binary_dilation(rd, iterations=3)
+touch = np.bincount(lab[roadbuf & empty].ravel(), minlength=nl + 1)
+ok = np.zeros(nl + 1, bool)
+for i in range(1, nl + 1):
+    a = cnt[i] * CELL * CELL
+    ok[i] = 350 <= a <= 25000 and touch[i] >= 12
+lots = ok[lab]
+print('solares/parques abiertos a la calle:', int(ok.sum()), 'superficie ha:', round(float(cnt[ok].sum()) * CELL * CELL / 1e4, 1))
+fen = []
+for r in D['roads']:
+    w = ROADW.get(r['t'])
+    if not w or r['tunnel']: continue
+    for side in (1, -1):
+        run = []
+        for a, b2 in zip(r['p'], r['p'][1:]):
+            L = math.hypot(b2[0] - a[0], b2[1] - a[1])
+            if L < .5 or abs(a[0]) > R - 50 or abs(a[1]) > R - 50: continue
+            ux, uz = (b2[0] - a[0]) / L, (b2[1] - a[1]) / L; off = (w / 2 + 2.4) * side
+            for k in range(int(L // 2) + 1):
+                t = k * 2; x = a[0] + ux * t - uz * off; z = a[1] + uz * t + ux * off; ix, iz = int((x + R) / CELL), int((z + R) / CELL)
+                if 0 <= ix < N and 0 <= iz < N and lots[iz, ix]: run.append((round(x, 1), round(z, 1)))
+                else:
+                    if len(run) >= 4: fen.append([v for q in run for v in q])
+                    run = []
+        if len(run) >= 4: fen.append([v for q in run for v in q])
+D['fen'] = fen
+print('tramos de valla:', len(fen), 'longitud aprox km:', round(sum(len(f) // 2 for f in fen) * 2 / 1000, 1))
 dst = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cieza-data.js')
 open(dst, 'w', encoding='utf-8').write('window.CIEZA=' + json.dumps(D, separators=(',', ':'), ensure_ascii=False) + ';')
-print({k: len(v) for k, v in D.items()}, 'MB', round(os.path.getsize(dst) / 1e6, 1))
+print({k: len(v) for k, v in D.items() if hasattr(v, '__len__')}, 'MB', round(os.path.getsize(dst) / 1e6, 1))
 hn = [p for p in D['pois'] if re.search('hospital|centro comercial|siy|arboleja|ascoy|toros|ayuntamiento|esparto', p['name'], re.I)]
 print([(p['name'], p['p']) for p in hn][:20])

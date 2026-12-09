@@ -230,9 +230,9 @@ class Buf { // acumula triángulos (pos+color) y los convierte en un solo mesh
 const lit = new THREE.MeshLambertMaterial({ vertexColors: true });
 const flat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
 
-function joints(buf, pts, w, y, col) { const r = w / 2; for (let i = 1; i < pts.length - 1; i++) { const [x, z] = pts[i]; for (let k = 0; k < 8; k++) { const a = k / 8 * 6.2832, b = (k + 1) / 8 * 6.2832; buf.tri([x, y, z], [x + r * Math.cos(a), y, z + r * Math.sin(a)], [x + r * Math.cos(b), y, z + r * Math.sin(b)], col); } } }
+function joints(buf, pts, w, y, col) { const r = w / 2; for (let i = 1; i < pts.length - 1; i++) { const [x, z] = pts[i], h1 = Math.atan2(x - pts[i - 1][0], z - pts[i - 1][1]), h2 = Math.atan2(pts[i + 1][0] - x, pts[i + 1][1] - z); if (Math.abs(Math.atan2(Math.sin(h2 - h1), Math.cos(h2 - h1))) < .14) continue; for (let k = 0; k < 8; k++) { const a = k / 8 * 6.2832, b = (k + 1) / 8 * 6.2832; buf.tri([x, y, z], [x + r * Math.cos(a), y, z + r * Math.sin(a)], [x + r * Math.cos(b), y, z + r * Math.sin(b)], col); } } }
 function ribbon(buf, pts, w, y, col) {
-  pts = dens(pts); if (w >= 4.5) joints(buf, pts, w, y, col);
+  if (w >= 4.5) joints(buf, pts, w, y, col); pts = dens(pts);
   for (let i = 0; i < pts.length - 1; i++) {
     const [x1, z1] = pts[i], [x2, z2] = pts[i + 1];
     const dx = x2 - x1, dz = z2 - z1, L = Math.hypot(dx, dz); if (L < 0.01) continue;
