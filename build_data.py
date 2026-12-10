@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fusiona Catastro (GML INSPIRE) + OpenStreetMap (GeoJSON de Overpass Turbo) en cieza-data.js
+"""(requiere: pip install shapely numpy pillow scipy)
+Fusiona Catastro (GML INSPIRE) + OpenStreetMap (GeoJSON de Overpass Turbo) en cieza-data.js
 Uso: python build_data.py <carpeta con los archivos>   (solo librería estándar)"""
 import re, json, math, sys, os, collections
 SRC = sys.argv[1] if len(sys.argv) > 1 else '.'
@@ -128,7 +129,7 @@ def parea(c):
     return abs(a) / 2
 segs = []; sg = {}
 for r in D['roads']:
-    w = ROADW.get(r['t'])
+    w = dict(ROADW, pedestrian=5).get(r['t'])
     if not w or r['tunnel']: continue
     for a, b in zip(r['p'], r['p'][1:]):
         if abs(a[0]) > 6500 or abs(a[1]) > 6500: continue
@@ -222,6 +223,73 @@ for r in D['roads']:
 units[:] = [u for i, u in enumerate(units) if i not in kill]
 polys = [[(u[4][i], u[4][i + 1]) for i in range(0, len(u[4]), 2)] for u in units]
 print('casas pequeñas bajo calles eliminadas:', len(kill))
+# ===== accesos: plazas y lugares de interés cercados por edificios del Catastro se conectan con la calle =====
+import heapq
+from shapely.geometry import Polygon, LineString, Point
+from shapely.validation import make_valid
+TK = {'townhall', 'place_of_worship', 'museum', 'monument', 'attraction', 'theatre', 'library', 'marketplace', 'viewpoint', 'castle', 'church', 'chapel', 'cathedral', 'monastery', 'hospital', 'school', 'memorial'}
+targets = [tuple(p['p']) for p in D['pois'] if p['k'] in TK and abs(p['p'][0]) < 4500 and abs(p['p'][1]) < 4500]
+for l in D['landuse']:
+    if l['k'] == 'plaza' and len(l['p']) > 2 and abs(l['p'][0][0]) < 4500: targets.append((sum(q[0] for q in l['p']) / len(l['p']), sum(q[1] for q in l['p']) / len(l['p'])))
+def carve_all():
+    carved = already = 0
+    for (tx, tz) in targets:
+        Wn = 130; C = 1.0; Nn = int(2 * Wn / C)
+        idxs = [i for i, u in enumerate(units) if abs(u[4][0] - tx) < Wn + 80 and abs(u[4][1] - tz) < Wn + 80]
+        ib = Image.new('L', (Nn, Nn), 0); db = ImageDraw.Draw(ib); named = np.zeros((Nn, Nn), bool)
+        for i in idxs:
+            c = units[i][4]; poly = [((c[k] - tx + Wn) / C, (c[k + 1] - tz + Wn) / C) for k in range(0, len(c), 2)]; db.polygon(poly, fill=255)
+        bld = np.array(ib) > 0; free = ~bld
+        for i in idxs:
+            if len(units[i]) > 5 and units[i][5].get('nm'):
+                c = units[i][4]; tmp = Image.new('L', (Nn, Nn), 0); ImageDraw.Draw(tmp).polygon([((c[k] - tx + Wn) / C, (c[k + 1] - tz + Wn) / C) for k in range(0, len(c), 2)], fill=255); named |= np.array(tmp) > 0
+        er = ndimage.binary_erosion(free, iterations=2)
+        lab, n = ndimage.label(er)
+        if n == 0: continue
+        main = np.bincount(lab[lab > 0]).argmax()
+        yy, xx = np.mgrid[0:Nn, 0:Nn]; dd = np.hypot(xx - Wn, yy - Wn)
+        ids = [k for k in np.unique(lab[(dd < 60) & (lab > 0)]) if k != main and (lab == k).sum() >= 500]   # espacios abiertos (plazas) sin salida
+        if not ids: already += 1; continue
+        cost = np.where(free, 2.0, 14.0); cost[er] = 1.0; cost[named] = 400.0; goal = lab == main; did = False
+        for k in ids:
+            dist = np.full((Nn, Nn), 1e18); pq = []
+            for y, x in zip(*np.nonzero(lab == k)): dist[y, x] = 0; pq.append((0.0, y, x))
+            heapq.heapify(pq); prev = {}; end = None
+            while pq:
+                d0, y, x = heapq.heappop(pq)
+                if d0 > dist[y, x]: continue
+                if goal[y, x]: end = (y, x); break
+                for dy in (-1, 0, 1):
+                    for dx in (-1, 0, 1):
+                        if not dy and not dx: continue
+                        ny, nx = y + dy, x + dx
+                        if 0 <= ny < Nn and 0 <= nx < Nn:
+                            nd = d0 + cost[ny, nx] * (1.414 if dy and dx else 1.0)
+                            if nd < dist[ny, nx]: dist[ny, nx] = nd; prev[(ny, nx)] = (y, x); heapq.heappush(pq, (nd, ny, nx))
+            if not end: continue
+            path = [end]
+            while path[-1] in prev: path.append(prev[path[-1]])
+            pts = [(tx - Wn + x * C, tz - Wn + y * C) for y, x in path[::3]]
+            if len(pts) < 2: continue
+            cor = LineString(pts).buffer(3.1); newu = []; gone = set()
+            for i in idxs:
+                u = units[i]
+                if u is None or (len(u) > 5 and u[5].get('nm')): continue
+                c = u[4]; P = Polygon([(c[q], c[q + 1]) for q in range(0, len(c), 2)])
+                if not P.is_valid: P = make_valid(P)
+                if not P.intersects(cor): continue
+                R = P.difference(cor); gone.add(i)
+                for g in (R.geoms if hasattr(R, 'geoms') else [R]):
+                    if g.geom_type == 'Polygon' and g.area >= 8: newu.append(list(u[:4]) + [[round(v, 1) for qq in list(g.exterior.coords)[:-1] for v in qq]] + list(u[5:]))
+            for i in gone: units[i] = None
+            did = did or bool(gone)
+            idxs = [i for i in idxs if units[i] is not None]
+            units.extend(newu)
+        if did: units[:] = [u for u in units if u is not None]; carved += 1
+    return carved, already
+cv, al = carve_all()
+print('accesos abiertos a lugares aislados:', cv, '| ya accesibles:', al, '| objetivos:', len(targets))
+polys = [[(u[4][i], u[4][i + 1]) for i in range(0, len(u[4]), 2)] for u in units]
 # solares y parcelas abiertas a la calle -> trazado de vallas
 R = 3800; CELL = 4.0; N = int(2 * R / CELL)
 def ij(p): return ((p[0] + R) / CELL, (p[1] + R) / CELL)
