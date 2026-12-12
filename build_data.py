@@ -223,6 +223,54 @@ for r in D['roads']:
 units[:] = [u for i, u in enumerate(units) if i not in kill]
 polys = [[(u[4][i], u[4][i + 1]) for i in range(0, len(u[4]), 2)] for u in units]
 print('casas pequeñas bajo calles eliminadas:', len(kill))
+# ===== garantía de circulación: ningún edificio invade el corredor de una calle (ni siquiera por un vértice) =====
+from shapely.strtree import STRtree
+from shapely.geometry import Polygon, LineString, Point
+from shapely.validation import make_valid
+def clear_streets():
+    cut_n = 0; blocked = []
+    GW = dict(ROADW, pedestrian=5)
+    polysh = []
+    for u in units:
+        c = u[4]; P = Polygon([(c[k], c[k + 1]) for k in range(0, len(c), 2)])
+        polysh.append(P if P.is_valid else make_valid(P))
+    tree = STRtree(polysh)
+    new_units = list(units); touched = {}
+    for r in D['roads']:
+        w = GW.get(r['t'])
+        if not w or r['tunnel'] or len(r['p']) < 2 or abs(r['p'][0][0]) > 6500: continue
+        cor = LineString(r['p']).buffer(w / 2 + .3, cap_style=2)
+        for i in tree.query(cor):
+            P = touched.get(i, polysh[i])
+            if P is None or not P.intersects(cor): continue
+            u = units[i]
+            if len(u) > 5 and u[5].get('nm') and P.intersection(cor).area > .25 * P.area: blocked.append((u[5]['nm'], r.get('name'), round(P.intersection(cor).area / P.area * 100))); continue
+            touched[i] = P.difference(cor); cut_n += 1
+    out = []
+    for i, u in enumerate(units):
+        if i not in touched: out.append(u); continue
+        R = touched[i]
+        for g in (R.geoms if hasattr(R, 'geoms') else [R]):
+            if g.geom_type == 'Polygon' and g.area >= 8: out.append(list(u[:4]) + [[round(v, 1) for qq in list(g.exterior.coords)[:-1] for v in qq]] + list(u[5:]))
+    return out, cut_n, blocked
+_units2, _cut, _blk = clear_streets()
+units[:] = _units2
+_nb = {x[0] for x in _blk}
+_NP = [Polygon([(u[4][k], u[4][k + 1]) for k in range(0, len(u[4]), 2)]) for u in units if len(u) > 5 and u[5].get('nm') in _nb]
+_nr = []; _rm = 0
+for r in D['roads']:
+    if r['t'] not in dict(ROADW, pedestrian=5) or r['tunnel'] or not _NP: _nr.append(r); continue
+    cur = [r['p'][0]]
+    for a_, b_ in zip(r['p'], r['p'][1:]):
+        mid = Point((a_[0] + b_[0]) / 2, (a_[1] + b_[1]) / 2)
+        if any(P.contains(mid) for P in _NP):
+            _rm += 1
+            if len(cur) > 1: _nr.append(dict(r, p=cur))
+            cur = [b_]
+        else: cur.append(b_)
+    if len(cur) > 1: _nr.append(dict(r, p=cur))
+D['roads'] = _nr; print('tramos de calle bajo edificios singulares eliminados:', _rm)
+print('corredores de calle despejados: edificios recortados', _cut, '| edificios singulares que invaden alguna calle:', sorted(set(_blk))[:12])
 # ===== accesos: plazas y lugares de interés cercados por edificios del Catastro se conectan con la calle =====
 import heapq
 from shapely.geometry import Polygon, LineString, Point
